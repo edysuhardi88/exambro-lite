@@ -40,7 +40,9 @@ public class MainActivity extends Activity {
 
     // === GANTI USERNAME_ANDA DENGAN USERNAME GITHUB ANDA ===
     private static final String GITHUB_CONFIG_URL =
-            "https://raw.githubusercontent.com/edysuhardi88/exambro-lite/refs/heads/main/config.json";
+            "https://cbt-online-7ee.pages.dev";
+    private static final String APP_SECRET_KEY =
+            "KUNCI_RAHASIA_SEKOLAH_2026";
 
     // Nilai cadangan jika HP pertama kali dibuka tanpa koneksi ke GitHub
     private static final String DEFAULT_EXAM_URL = "https://cbt.sekolahanda.sch.id";
@@ -254,10 +256,11 @@ public class MainActivity extends Activity {
                 String requestUrl = GITHUB_CONFIG_URL + "?t=" + System.currentTimeMillis();
                 URL url = new URL(requestUrl);
                 conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(6000);
+                conn.setConnectTimeout(10000);
                 conn.setReadTimeout(6000);
                 conn.setUseCaches(false);
                 conn.setRequestProperty("Cache-Control", "no-cache");
+                conn.setRequestProperty("X-Exambro-Key", APP_SECRET_KEY);
 
                 if (conn.getResponseCode() == HttpURLConnection.HTTP_OK) {
                     StringBuilder sb = new StringBuilder();
