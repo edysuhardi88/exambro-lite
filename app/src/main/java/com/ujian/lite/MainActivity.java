@@ -26,7 +26,7 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
 
     // === PENGATURAN UTAMA (UBAH SESUAI KEBUTUHAN SEKOLAH) ===
-    private static final String EXAM_URL = "https://exambrowser-lite.edysuhardi88.workers.dev";
+    private static final String EXAM_URL = "https://cbt-online-7ee.pages.dev";
     private static final String EXIT_PIN = "1234";
 
     private WebView webView;
