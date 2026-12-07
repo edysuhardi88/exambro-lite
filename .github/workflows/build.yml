@@ -3,6 +3,8 @@ name: Build Exambro Lite APK
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'url.txt'
   workflow_dispatch:
 
 jobs:
