@@ -32,6 +32,9 @@ import android.widget.Toast;
 import android.app.Activity;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
+import java.util.HashSet;
+import java.util.Set;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -47,7 +50,8 @@ public class MainActivity extends Activity {
             "KUNCI_RAHASIA_SEKOLAH_2026";
 
     private String currentExamUrl = "";
-    private String currentToken = "";
+    private final Set<String> validTokens = new HashSet<>();
+    private String enteredToken = "";
     private String currentExitPin = "1234";
 
     private FrameLayout rootContainer;
@@ -485,23 +489,39 @@ public class MainActivity extends Activity {
 
                     JSONObject json = new JSONObject(sb.toString());
                     final String examUrl = json.optString("exam_url", "").trim();
-                    final String examToken = json.optString("exam_token", "").trim();
                     final String exitPin = json.optString("exit_pin", "1234").trim();
-
-                    currentExamUrl = examUrl;
-                    currentToken = examToken;
-                    currentExitPin = exitPin.isEmpty() ? "1234" : exitPin;
-
+                    
+                    final Set<String> fetchedTokens = new HashSet<>();
+                    JSONArray tokensArr = json.optJSONArray("exam_tokens");
+                    if (tokensArr != null) {
+                        for (int i = 0; i < tokensArr.length(); i++) {
+                            String t = tokensArr.optString(i, "").trim().toUpperCase();
+                            if (!t.isEmpty()) {
+                                fetchedTokens.add(t);
+                            }
+                        }
+                    } else {
+                        String singleToken = json.optString("exam_token", "").trim().toUpperCase();
+                        if (!singleToken.isEmpty()) {
+                            fetchedTokens.add(singleToken);
+                        }
+                    }
+                    
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
+                            currentExamUrl = examUrl;
+                            validTokens.clear();
+                            validTokens.addAll(fetchedTokens);
+                            currentExitPin = exitPin.isEmpty() ? "1234" : exitPin;
+                    
                             btnRefresh.setEnabled(true);
                             btnRefresh.setText("Perbarui Token & Link");
-                            tvStatusBadge.setText("● Terhubung ke Server • Siap Ujian");
+                            tvStatusBadge.setText("● Terhubung ke Server • " + validTokens.size() + " Token Aktif");
                             setBadgeStyle("#ECFDF5", "#A7F3D0", "#047857");
                             if (showToast) {
                                 Toast.makeText(MainActivity.this,
-                                        "Token & link ujian berhasil diperbarui!",
+                                        "Berhasil sinkronisasi (" + validTokens.size() + " token aktif)",
                                         Toast.LENGTH_SHORT).show();
                             }
                         }
@@ -531,23 +551,22 @@ public class MainActivity extends Activity {
     }
 
     private void verifyAndStartExam() {
-        String input = etToken.getText().toString().trim();
+        String input = etToken.getText().toString().trim().toUpperCase();
 
-        if (currentExamUrl.isEmpty() || currentToken.isEmpty()) {
+        if (currentExamUrl.isEmpty() || validTokens.isEmpty()) {
             Toast.makeText(this, "Token belum tersinkron. Tekan Perbarui Token & Link.", Toast.LENGTH_LONG).show();
             return;
         }
-
+        
         if (input.isEmpty()) {
             Toast.makeText(this, "Masukkan token ujian terlebih dahulu.", Toast.LENGTH_SHORT).show();
             return;
         }
-
-        if (!input.equalsIgnoreCase(currentToken)) {
+        
+        if (!validTokens.contains(input)) {
             Toast.makeText(this, "Token salah atau sudah kedaluwarsa!", Toast.LENGTH_SHORT).show();
             return;
         }
-
         isInExamMode = true;
         loginScreen.setVisibility(View.GONE);
         examScreen.setVisibility(View.VISIBLE);
