@@ -28,6 +28,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.net.Uri;
 
 import android.app.Activity;
 
@@ -387,6 +388,12 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return false;
             }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                injectAutoFillToken(view);
+            }
         });
         webView.setWebChromeClient(new WebChromeClient());
         container.addView(webView);
@@ -567,12 +574,25 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Token salah atau sudah kedaluwarsa!", Toast.LENGTH_SHORT).show();
             return;
         }
+        enteredToken = input;
         isInExamMode = true;
         loginScreen.setVisibility(View.GONE);
         examScreen.setVisibility(View.VISIBLE);
-        webView.loadUrl(currentExamUrl);
 
-        // Aktifkan mode sematkan layar (Kiosk / Lock Task) jika didukung perangkat
+        // Sembunyikan tombol navigasi bawah agar tombol pindah layar tidak mudah tertekan
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_FULLSCREEN
+            );
+        }
+
+        String separator = currentExamUrl.contains("?") ? "&" : "?";
+        String targetUrl = currentExamUrl + separator + "exambro_token=" + Uri.encode(enteredToken);
+        webView.loadUrl(targetUrl);
+
+        // Tetap aktifkan Screen Pinning
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 startLockTask();
@@ -622,6 +642,71 @@ public class MainActivity extends Activity {
             }
         } else {
             super.onBackPressed();
+        }
+    }
+
+    private void injectAutoFillToken(WebView view) {
+        if (enteredToken == null || enteredToken.isEmpty()) {
+            return;
+        }
+
+        String quotedToken = JSONObject.quote(enteredToken);
+        String js =
+                "(function(tok){" +
+                "  if(!tok) return;" +
+                "  window.EXAMBRO_TOKEN = tok;" +
+                "  try { sessionStorage.setItem('exambro_token', tok); localStorage.setItem('exambro_token', tok); } catch(e) {}" +
+                "  function isTokenField(el){" +
+                "    var meta = ((el.id || '') + ' ' + (el.name || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();" +
+                "    if(meta.indexOf('token') !== -1 || meta.indexOf('kode') !== -1) return true;" +
+                "    if(el.id){" +
+                "      var lbl = document.querySelector('label[for=\"' + el.id.replace(/\"/g, '') + '\"]');" +
+                "      if(lbl && /token|kode/i.test(lbl.textContent || '')) return true;" +
+                "    }" +
+                "    var wrap = el.closest('label, .form-group, .input-group, div');" +
+                "    if(wrap && wrap.querySelectorAll('input:not([type=\"hidden\"])').length === 1){" +
+                "      var txt = (wrap.innerText || '').slice(0, 120).toLowerCase();" +
+                "      if(txt.indexOf('token') !== -1 || txt.indexOf('kode') !== -1) return true;" +
+                "    }" +
+                "    return false;" +
+                "  }" +
+                "  function fillToken(){" +
+                "    var inputs = document.querySelectorAll('input:not([type=\"hidden\"]):not([type=\"submit\"]):not([type=\"button\"]):not([type=\"checkbox\"]):not([type=\"radio\"])');" +
+                "    var desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');" +
+                "    var setter = desc && desc.set;" +
+                "    for(var i = 0; i < inputs.length; i++){" +
+                "      var el = inputs[i];" +
+                "      if(el.dataset.exambroUserEdited === '1') continue;" +
+                "      if(isTokenField(el)){" +
+                "        if(!el.dataset.exambroBound){" +
+                "          el.dataset.exambroBound = '1';" +
+                "          el.addEventListener('input', function(e){ if(e.isTrusted) this.dataset.exambroUserEdited = '1'; });" +
+                "        }" +
+                "        if(el.value !== tok){" +
+                "          if(setter){ setter.call(el, tok); } else { el.value = tok; }" +
+                "          el.dispatchEvent(new Event('input', { bubbles: true }));" +
+                "          el.dispatchEvent(new Event('change', { bubbles: true }));" +
+                "        }" +
+                "      }" +
+                "    }" +
+                "  }" +
+                "  fillToken();" +
+                "  var tries = 0;" +
+                "  clearInterval(window._exambroTimer);" +
+                "  window._exambroTimer = setInterval(function(){" +
+                "    fillToken();" +
+                "    if(++tries >= 15) clearInterval(window._exambroTimer);" +
+                "  }, 400);" +
+                "  if(!window._exambroObserver && document.body){" +
+                "    window._exambroObserver = new MutationObserver(fillToken);" +
+                "    window._exambroObserver.observe(document.body, { childList: true, subtree: true });" +
+                "  }" +
+                "})(" + quotedToken + ");";
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+            view.evaluateJavascript(js, null);
+        } else {
+            view.loadUrl("javascript:" + js);
         }
     }
 
