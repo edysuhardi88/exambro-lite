@@ -162,7 +162,7 @@ public class MainActivity extends Activity {
         ivLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         int iconRes = getApplicationInfo().icon;
         if (iconRes != 0) {
-            ivLogo.setImageResource(iconRes);
+            ivLogo.setImageResource(R.drawable.logo_sekolah);
         }
         logoCard.addView(ivLogo);
         headerWrapper.addView(logoCard);
