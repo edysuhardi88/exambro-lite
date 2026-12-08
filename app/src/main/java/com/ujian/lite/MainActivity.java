@@ -29,7 +29,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.appcompat.app.AppCompatActivity;
+import android.app.Activity;
 
 import org.json.JSONObject;
 
@@ -38,7 +38,7 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends Activity {
 
     // === SESUAIKAN 2 BARIS INI DENGAN MILIK ANDA ===
     private static final String GITHUB_CONFIG_URL =
@@ -72,8 +72,8 @@ public class MainActivity extends AppCompatActivity {
         );
 
         // Sembunyikan ActionBar bawaan & samakan warna Status Bar dengan header biru
-        if (getSupportActionBar() != null) {
-            getSupportActionBar().hide();
+        if (getActionBar() != null) {
+            getActionBar().hide();
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             Window window = getWindow();
@@ -160,7 +160,10 @@ public class MainActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
         ivLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        ivLogo.setImageResource(R.mipmap.ic_launcher);
+        int iconRes = getApplicationInfo().icon;
+        if (iconRes != 0) {
+            ivLogo.setImageResource(iconRes);
+        }
         logoCard.addView(ivLogo);
         headerWrapper.addView(logoCard);
 
