@@ -42,7 +42,7 @@ public class MainActivity extends Activity {
 
     // === SESUAIKAN 2 BARIS INI DENGAN MILIK ANDA ===
     private static final String GITHUB_CONFIG_URL =
-            "https://cbt-online-7ee.pages.dev";
+            "https://cbt-online-7ee.pages.dev/api/exambro-config";
     private static final String APP_SECRET_KEY =
             "KUNCI_RAHASIA_SEKOLAH_2026";
 
