@@ -83,6 +83,7 @@ public class MainActivity extends Activity {
             Window window = getWindow();
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
             window.setStatusBarColor(Color.parseColor("#1E3A8A"));
+            window.setNavigationBarColor(Color.parseColor("#0F172A"));
         }
 
         rootContainer = new FrameLayout(this);
@@ -90,6 +91,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
+        rootContainer.setFitsSystemWindows(true);
         rootContainer.setBackgroundColor(Color.parseColor("#F1F5F9"));
 
         loginScreen = buildLoginScreen();
@@ -580,15 +582,6 @@ public class MainActivity extends Activity {
         isInExamMode = true;
         loginScreen.setVisibility(View.GONE);
         examScreen.setVisibility(View.VISIBLE);
-
-        // Sembunyikan tombol navigasi bawah agar tombol pindah layar tidak mudah tertekan
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-            getWindow().getDecorView().setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                            | View.SYSTEM_UI_FLAG_FULLSCREEN
-            );
-        }
 
         String separator = currentExamUrl.contains("?") ? "&" : "?";
         String targetUrl = currentExamUrl + separator + "exambro_token=" + Uri.encode(enteredToken);
