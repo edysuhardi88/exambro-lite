@@ -1,10 +1,12 @@
 package com.ujian.lite;
 
+import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputFilter;
@@ -28,19 +30,16 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.net.Uri;
 
-import android.app.Activity;
-
-import org.json.JSONObject;
 import org.json.JSONArray;
-import java.util.HashSet;
-import java.util.Set;
+import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.HashSet;
+import java.util.Set;
 
 public class MainActivity extends Activity {
 
@@ -57,7 +56,7 @@ public class MainActivity extends Activity {
 
     private FrameLayout rootContainer;
     private ScrollView loginScreen;
-    private FrameLayout examScreen;
+    private LinearLayout examScreen;
     private WebView webView;
     private EditText etToken;
     private Button btnMasuk;
@@ -143,7 +142,7 @@ public class MainActivity extends Activity {
         headerBg.setBackground(headerGrad);
         headerWrapper.addView(headerBg);
 
-        // Wadah Putih Mengambang untuk Logo App Icon
+        // Wadah Putih Mengambang untuk Logo Sekolah
         FrameLayout logoCard = new FrameLayout(this);
         FrameLayout.LayoutParams logoCardParams = new FrameLayout.LayoutParams(dp(96), dp(96));
         logoCardParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
@@ -165,10 +164,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
         ivLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        int iconRes = getApplicationInfo().icon;
-        if (iconRes != 0) {
-            ivLogo.setImageResource(R.drawable.logo_sekolah);
-        }
+        ivLogo.setImageResource(R.drawable.logo_sekolah);
         logoCard.addView(ivLogo);
         headerWrapper.addView(logoCard);
 
@@ -363,7 +359,7 @@ public class MainActivity extends Activity {
         return scrollView;
     }
 
-    private void buildExamScreen() {
+    private LinearLayout buildExamScreen() {
         LinearLayout examLayout = new LinearLayout(this);
         examLayout.setOrientation(LinearLayout.VERTICAL);
         examLayout.setBackgroundColor(Color.parseColor("#0F172A"));
@@ -415,6 +411,7 @@ public class MainActivity extends Activity {
         String defaultUA = settings.getUserAgentString();
         settings.setUserAgentString(defaultUA + " ExambroLite/" + APP_SECRET_KEY);
 
+        webView.setWebChromeClient(new WebChromeClient());
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -431,7 +428,7 @@ public class MainActivity extends Activity {
         examLayout.addView(webView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        examScreen = examLayout;
+        return examLayout;
     }
 
     private void setBadgeStyle(String bgHex, String strokeHex, String textHex) {
@@ -501,7 +498,7 @@ public class MainActivity extends Activity {
                     JSONObject json = new JSONObject(sb.toString());
                     final String examUrl = json.optString("exam_url", "").trim();
                     final String exitPin = json.optString("exit_pin", "1234").trim();
-                    
+
                     final Set<String> fetchedTokens = new HashSet<>();
                     JSONArray tokensArr = json.optJSONArray("exam_tokens");
                     if (tokensArr != null) {
@@ -517,7 +514,7 @@ public class MainActivity extends Activity {
                             fetchedTokens.add(singleToken);
                         }
                     }
-                    
+
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
@@ -525,7 +522,7 @@ public class MainActivity extends Activity {
                             validTokens.clear();
                             validTokens.addAll(fetchedTokens);
                             currentExitPin = exitPin.isEmpty() ? "1234" : exitPin;
-                    
+
                             btnRefresh.setEnabled(true);
                             btnRefresh.setText("Perbarui Token & Link");
                             tvStatusBadge.setText("● Terhubung ke Server • " + validTokens.size() + " Token Aktif");
@@ -568,16 +565,17 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Token belum tersinkron. Tekan Perbarui Token & Link.", Toast.LENGTH_LONG).show();
             return;
         }
-        
+
         if (input.isEmpty()) {
             Toast.makeText(this, "Masukkan token ujian terlebih dahulu.", Toast.LENGTH_SHORT).show();
             return;
         }
-        
+
         if (!validTokens.contains(input)) {
             Toast.makeText(this, "Token salah atau sudah kedaluwarsa!", Toast.LENGTH_SHORT).show();
             return;
         }
+
         enteredToken = input;
         isInExamMode = true;
         loginScreen.setVisibility(View.GONE);
