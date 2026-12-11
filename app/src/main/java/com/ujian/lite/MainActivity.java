@@ -383,6 +383,10 @@ public class MainActivity extends Activity {
         settings.setDisplayZoomControls(false);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
 
+        // Tanda pengenal khusus agar website CBT mengenali Exambro Lite
+        String defaultUA = settings.getUserAgentString();
+        settings.setUserAgentString(defaultUA + " ExambroLite/" + APP_SECRET_KEY);
+
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
