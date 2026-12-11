@@ -363,19 +363,48 @@ public class MainActivity extends Activity {
         return scrollView;
     }
 
-    private FrameLayout buildExamScreen() {
-        FrameLayout container = new FrameLayout(this);
-        container.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-        ));
+    private void buildExamScreen() {
+        LinearLayout examLayout = new LinearLayout(this);
+        examLayout.setOrientation(LinearLayout.VERTICAL);
+        examLayout.setBackgroundColor(Color.parseColor("#0F172A"));
+
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(Color.parseColor("#1E293B"));
+        topBar.setPadding(dp(14), dp(6), dp(10), dp(6));
+
+        TextView tvHeaderTitle = new TextView(this);
+        tvHeaderTitle.setText("Exambro Lite • Mode Ujian");
+        tvHeaderTitle.setTextColor(Color.parseColor("#E2E8F0"));
+        tvHeaderTitle.setTextSize(13);
+        topBar.addView(tvHeaderTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnExit = new Button(this);
+        btnExit.setText("Keluar");
+        btnExit.setTextColor(Color.WHITE);
+        btnExit.setTextSize(12);
+        btnExit.setAllCaps(false);
+        GradientDrawable exitBg = new GradientDrawable();
+        exitBg.setColor(Color.parseColor("#DC2626"));
+        exitBg.setCornerRadius(dp(6));
+        btnExit.setBackground(exitBg);
+        btnExit.setPadding(dp(12), dp(4), dp(12), dp(4));
+        btnExit.setMinHeight(0);
+        btnExit.setMinimumHeight(0);
+        btnExit.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showExitPinDialog();
+            }
+        });
+        topBar.addView(btnExit);
+
+        examLayout.addView(topBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         webView = new WebView(this);
-        webView.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-        ));
-
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -383,7 +412,6 @@ public class MainActivity extends Activity {
         settings.setDisplayZoomControls(false);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
 
-        // Tanda pengenal khusus agar website CBT mengenali Exambro Lite
         String defaultUA = settings.getUserAgentString();
         settings.setUserAgentString(defaultUA + " ExambroLite/" + APP_SECRET_KEY);
 
@@ -399,39 +427,11 @@ public class MainActivity extends Activity {
                 injectAutoFillToken(view);
             }
         });
-        webView.setWebChromeClient(new WebChromeClient());
-        container.addView(webView);
 
-        // Tombol Keluar Mengambang (Membutuhkan PIN Pengawas)
-        Button btnExit = new Button(this);
-        btnExit.setText("Keluar");
-        btnExit.setAllCaps(false);
-        btnExit.setTextColor(Color.WHITE);
-        btnExit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        btnExit.setTypeface(Typeface.DEFAULT_BOLD);
-        btnExit.setPadding(dp(14), dp(6), dp(14), dp(6));
+        examLayout.addView(webView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        GradientDrawable exitBg = new GradientDrawable();
-        exitBg.setColor(Color.parseColor("#CCDC2626"));
-        exitBg.setCornerRadius(dp(20));
-        btnExit.setBackground(exitBg);
-
-        FrameLayout.LayoutParams exitParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                dp(36)
-        );
-        exitParams.gravity = Gravity.TOP | Gravity.END;
-        exitParams.setMargins(0, dp(12), dp(12), 0);
-        btnExit.setLayoutParams(exitParams);
-        btnExit.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showExitPinDialog();
-            }
-        });
-        container.addView(btnExit);
-
-        return container;
+        examScreen = examLayout;
     }
 
     private void setBadgeStyle(String bgHex, String strokeHex, String textHex) {
@@ -674,23 +674,31 @@ public class MainActivity extends Activity {
                 "    }" +
                 "    return false;" +
                 "  }" +
+                "  function renderTokenText(el, val){" +
+                "    el.readOnly = true;" +
+                "    el.style.display = 'none';" +
+                "    var badge = el.parentNode && el.parentNode.querySelector('.exambro-token-text');" +
+                "    if(!badge){" +
+                "      badge = document.createElement('div');" +
+                "      badge.className = 'exambro-token-text';" +
+                "      badge.style.cssText = 'padding:10px 14px;border-radius:8px;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;font-weight:700;font-size:15px;letter-spacing:1px;display:flex;align-items:center;justify-content:space-between;margin-top:4px;';" +
+                "      el.parentNode.insertBefore(badge, el.nextSibling);" +
+                "    }" +
+                "    badge.innerHTML = '<span>' + val + '</span><span style=\"font-size:11px;font-weight:600;background:#dcfce7;padding:2px 8px;border-radius:999px;\">Terisi Otomatis</span>';" +
+                "  }" +
                 "  function fillToken(){" +
                 "    var inputs = document.querySelectorAll('input:not([type=\"hidden\"]):not([type=\"submit\"]):not([type=\"button\"]):not([type=\"checkbox\"]):not([type=\"radio\"])');" +
                 "    var desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');" +
                 "    var setter = desc && desc.set;" +
                 "    for(var i = 0; i < inputs.length; i++){" +
                 "      var el = inputs[i];" +
-                "      if(el.dataset.exambroUserEdited === '1') continue;" +
                 "      if(isTokenField(el)){" +
-                "        if(!el.dataset.exambroBound){" +
-                "          el.dataset.exambroBound = '1';" +
-                "          el.addEventListener('input', function(e){ if(e.isTrusted) this.dataset.exambroUserEdited = '1'; });" +
-                "        }" +
                 "        if(el.value !== tok){" +
                 "          if(setter){ setter.call(el, tok); } else { el.value = tok; }" +
                 "          el.dispatchEvent(new Event('input', { bubbles: true }));" +
                 "          el.dispatchEvent(new Event('change', { bubbles: true }));" +
                 "        }" +
+                "        renderTokenText(el, tok);" +
                 "      }" +
                 "    }" +
                 "  }" +
