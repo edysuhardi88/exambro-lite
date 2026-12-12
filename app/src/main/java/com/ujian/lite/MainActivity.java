@@ -1,5 +1,9 @@
 package com.ujian.lite;
 
+import android.graphics.drawable.ColorDrawable;
+import android.webkit.CookieManager;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebStorage;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
@@ -74,6 +78,7 @@ public class MainActivity extends Activity {
                 WindowManager.LayoutParams.FLAG_SECURE,
                 WindowManager.LayoutParams.FLAG_SECURE
         );
+        getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#F1F5F9")));
 
         // Sembunyikan ActionBar bawaan & samakan warna Status Bar dengan header biru
         if (getActionBar() != null) {
@@ -403,6 +408,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         webView = new WebView(this);
+        webView.setBackgroundColor(Color.parseColor("#F1F5F9"));
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -425,6 +431,14 @@ public class MainActivity extends Activity {
                 super.onPageFinished(view, url);
                 injectAutoFillToken(view);
             }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (isInExamMode && currentExamUrl != null && !currentExamUrl.isEmpty()) {
+                    view.reload();
+                }
+                return true;
+            }
         });
 
         examLayout.addView(webView, new LinearLayout.LayoutParams(
@@ -432,7 +446,6 @@ public class MainActivity extends Activity {
 
         return examLayout;
     }
-
     private void setBadgeStyle(String bgHex, String strokeHex, String textHex) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(bgHex));
@@ -583,19 +596,34 @@ public class MainActivity extends Activity {
         loginScreen.setVisibility(View.GONE);
         examScreen.setVisibility(View.VISIBLE);
 
+        // Bersihkan sisa sesi & cache percobaan sebelumnya agar tidak layar putih
+        webView.onResume();
+        webView.resumeTimers();
+        webView.clearCache(true);
+        webView.clearHistory();
+        WebStorage.getInstance().deleteAllData();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            CookieManager.getInstance().removeAllCookies(null);
+            CookieManager.getInstance().flush();
+        }
+
         String separator = currentExamUrl.contains("?") ? "&" : "?";
         String targetUrl = currentExamUrl + separator + "exambro_token=" + Uri.encode(enteredToken);
         webView.loadUrl(targetUrl);
 
-        // Tetap aktifkan Screen Pinning
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                startLockTask();
+        // Beri jeda 350 ms agar WebView selesai merender sebelum Screen Pinning aktif
+        webView.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (isInExamMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        startLockTask();
+                    }
+                } catch (Exception ignored) {
+                }
             }
-        } catch (Exception ignored) {
-        }
-    }
-
+        }, 350);
+        
     private void showExitPinDialog() {
         final EditText pinInput = new EditText(this);
         pinInput.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
@@ -611,13 +639,22 @@ public class MainActivity extends Activity {
                     public void onClick(DialogInterface dialog, int which) {
                         String enteredPin = pinInput.getText().toString().trim();
                         if (enteredPin.equals(currentExitPin)) {
+                            isInExamMode = false;
+                            if (webView != null) {
+                                webView.stopLoading();
+                                webView.loadUrl("about:blank");
+                            }
                             try {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                                     stopLockTask();
                                 }
                             } catch (Exception ignored) {
                             }
-                            finish();
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                                finishAndRemoveTask();
+                            } else {
+                                finish();
+                            }
                         } else {
                             Toast.makeText(MainActivity.this, "PIN salah!", Toast.LENGTH_SHORT).show();
                         }
@@ -638,6 +675,19 @@ public class MainActivity extends Activity {
         } else {
             super.onBackPressed();
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (webView != null) {
+            webView.loadUrl("about:blank");
+            webView.stopLoading();
+            webView.setWebChromeClient(null);
+            webView.setWebViewClient(null);
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
     }
 
     private void injectAutoFillToken(WebView view) {
