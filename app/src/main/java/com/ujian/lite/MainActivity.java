@@ -1,14 +1,11 @@
 package com.ujian.lite;
 
-import android.graphics.drawable.ColorDrawable;
-import android.webkit.CookieManager;
-import android.webkit.RenderProcessGoneDetail;
-import android.webkit.WebStorage;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -21,9 +18,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
+import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
@@ -80,7 +80,7 @@ public class MainActivity extends Activity {
         );
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#F1F5F9")));
 
-        // Sembunyikan ActionBar bawaan & samakan warna Status Bar dengan header biru
+        // Sembunyikan ActionBar bawaan & samakan warna Status Bar / Navigation Bar
         if (getActionBar() != null) {
             getActionBar().hide();
         }
@@ -446,6 +446,7 @@ public class MainActivity extends Activity {
 
         return examLayout;
     }
+
     private void setBadgeStyle(String bgHex, String strokeHex, String textHex) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor(bgHex));
@@ -623,7 +624,8 @@ public class MainActivity extends Activity {
                 }
             }
         }, 350);
-        
+    }
+
     private void showExitPinDialog() {
         final EditText pinInput = new EditText(this);
         pinInput.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
