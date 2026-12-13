@@ -18,12 +18,10 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
-import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
-import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
@@ -31,6 +29,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -54,6 +53,7 @@ public class MainActivity extends Activity {
             "KUNCI_RAHASIA_SEKOLAH_2026";
 
     private String currentExamUrl = "";
+    private String lastLoadedExamUrl = "";
     private final Set<String> validTokens = new HashSet<>();
     private String enteredToken = "";
     private String currentExitPin = "1234";
@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
     private ScrollView loginScreen;
     private LinearLayout examScreen;
     private WebView webView;
+    private ProgressBar progressBar;
     private EditText etToken;
     private Button btnMasuk;
     private Button btnRefresh;
@@ -110,6 +111,28 @@ public class MainActivity extends Activity {
 
         // Ambil token terbaru otomatis saat aplikasi dibuka
         fetchConfigFromServer(false);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (isInExamMode && webView != null) {
+            webView.onResume();
+            webView.resumeTimers();
+            webView.invalidate();
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Paksa WebView menggambar ulang layar begitu dialog sistem Screen Pinning ditutup
+        if (hasFocus && isInExamMode && webView != null) {
+            webView.onResume();
+            webView.resumeTimers();
+            webView.invalidate();
+            webView.requestLayout();
+        }
     }
 
     private ScrollView buildLoginScreen() {
@@ -384,6 +407,34 @@ public class MainActivity extends Activity {
         topBar.addView(tvHeaderTitle, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        // Tombol Muat Ulang halaman CBT jika koneksi sempat tersendat
+        Button btnReload = new Button(this);
+        btnReload.setText("Muat Ulang");
+        btnReload.setTextColor(Color.WHITE);
+        btnReload.setTextSize(12);
+        btnReload.setAllCaps(false);
+        GradientDrawable reloadBg = new GradientDrawable();
+        reloadBg.setColor(Color.parseColor("#334155"));
+        reloadBg.setCornerRadius(dp(6));
+        btnReload.setBackground(reloadBg);
+        btnReload.setPadding(dp(10), dp(4), dp(10), dp(4));
+        btnReload.setMinHeight(0);
+        btnReload.setMinimumHeight(0);
+        btnReload.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (webView != null && !lastLoadedExamUrl.isEmpty()) {
+                    webView.stopLoading();
+                    webView.loadUrl(lastLoadedExamUrl);
+                    Toast.makeText(MainActivity.this, "Memuat ulang halaman ujian...", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        LinearLayout.LayoutParams reloadParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        reloadParams.rightMargin = dp(8);
+        topBar.addView(btnReload, reloadParams);
+
         Button btnExit = new Button(this);
         btnExit.setText("Keluar");
         btnExit.setTextColor(Color.WHITE);
@@ -407,19 +458,40 @@ public class MainActivity extends Activity {
         examLayout.addView(topBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // Indikator progres pemuatan halaman web CBT
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressBar.setVisibility(View.GONE);
+        examLayout.addView(progressBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
+
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#F1F5F9"));
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         String defaultUA = settings.getUserAgentString();
         settings.setUserAgentString(defaultUA + " ExambroLite/" + APP_SECRET_KEY);
 
-        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                if (progressBar != null) {
+                    if (newProgress < 100) {
+                        progressBar.setVisibility(View.VISIBLE);
+                        progressBar.setProgress(newProgress);
+                    } else {
+                        progressBar.setVisibility(View.GONE);
+                    }
+                }
+            }
+        });
+
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -430,12 +502,13 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 injectAutoFillToken(view);
+                view.invalidate();
             }
 
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                if (isInExamMode && currentExamUrl != null && !currentExamUrl.isEmpty()) {
-                    view.reload();
+                if (isInExamMode && !lastLoadedExamUrl.isEmpty()) {
+                    view.loadUrl(lastLoadedExamUrl);
                 }
                 return true;
             }
@@ -597,22 +670,14 @@ public class MainActivity extends Activity {
         loginScreen.setVisibility(View.GONE);
         examScreen.setVisibility(View.VISIBLE);
 
-        // Bersihkan sisa sesi & cache percobaan sebelumnya agar tidak layar putih
         webView.onResume();
         webView.resumeTimers();
-        webView.clearCache(true);
-        webView.clearHistory();
-        WebStorage.getInstance().deleteAllData();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            CookieManager.getInstance().removeAllCookies(null);
-            CookieManager.getInstance().flush();
-        }
 
         String separator = currentExamUrl.contains("?") ? "&" : "?";
-        String targetUrl = currentExamUrl + separator + "exambro_token=" + Uri.encode(enteredToken);
-        webView.loadUrl(targetUrl);
+        lastLoadedExamUrl = currentExamUrl + separator + "exambro_token=" + Uri.encode(enteredToken);
+        webView.loadUrl(lastLoadedExamUrl);
 
-        // Beri jeda 350 ms agar WebView selesai merender sebelum Screen Pinning aktif
+        // Aktifkan Screen Pinning dengan jeda singkat agar permukaan WebView stabil
         webView.postDelayed(new Runnable() {
             @Override
             public void run() {
@@ -623,7 +688,7 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {
                 }
             }
-        }, 350);
+        }, 400);
     }
 
     private void showExitPinDialog() {
@@ -644,6 +709,7 @@ public class MainActivity extends Activity {
                             isInExamMode = false;
                             if (webView != null) {
                                 webView.stopLoading();
+                                webView.clearCache(true);
                                 webView.loadUrl("about:blank");
                             }
                             try {
