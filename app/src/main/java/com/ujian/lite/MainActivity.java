@@ -436,36 +436,28 @@ public class MainActivity extends Activity {
         btnReload.setMinHeight(0);
         btnReload.setMinimumHeight(0);
         btnReload.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (!lastLoadedExamUrl.isEmpty()) {
-                    if (tvWebErrorBanner != null) {
-                        tvWebErrorBanner.setVisibility(View.GONE);
-                    }
-                    final String reloadUrl = appendQueryParam(
-                            lastLoadedExamUrl, "_r", String.valueOf(System.currentTimeMillis()));
-                    if (webView != null && !isLoadStalled) {
-                        isLoadStalled = false;
-                        webView.stopLoading();
-                        webView.onResume();
-                        webView.resumeTimers();
-                        startLoadWatchdog();
-                        mainHandler.postDelayed(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (webView != null && isInExamMode) {
-                                    webView.loadUrl(reloadUrl);
-                                }
-                            }
-                        }, 120);
-                    } else {
-                        isLoadStalled = false;
-                        createAndLoadFreshWebView(reloadUrl);
-                    }
-                    Toast.makeText(MainActivity.this, "Memuat ulang halaman ujian...", Toast.LENGTH_SHORT).show();
-                }
-            }
-        });
+             @Override
+             public void onClick(View v) {
+                 if (!lastLoadedExamUrl.isEmpty()) {
+                     if (tvWebErrorBanner != null) {
+                         tvWebErrorBanner.setVisibility(View.GONE);
+                     }
+                     isLoadStalled = false;
+                     String reloadUrl = appendQueryParam(
+                             lastLoadedExamUrl, "_r", String.valueOf(System.currentTimeMillis()));
+                     if (webView != null) {
+                         webView.stopLoading();
+                         webView.onResume();
+                         webView.resumeTimers();
+                         startLoadWatchdog();
+                         webView.loadUrl(reloadUrl);
+                     } else {
+                         createAndLoadFreshWebView(reloadUrl);
+                     }
+                     Toast.makeText(MainActivity.this, "Memuat ulang halaman ujian...", Toast.LENGTH_SHORT).show();
+                 }
+             }
+         });
         LinearLayout.LayoutParams reloadParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         reloadParams.rightMargin = dp(8);
@@ -590,7 +582,7 @@ public class MainActivity extends Activity {
         settings.setDatabaseEnabled(true);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         }
