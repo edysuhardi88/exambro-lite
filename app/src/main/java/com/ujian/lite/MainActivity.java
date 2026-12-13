@@ -526,7 +526,7 @@ public class MainActivity extends Activity {
                 }
             }
         };
-        mainHandler.postDelayed(loadTimeoutRunnable, 15000);
+        mainHandler.postDelayed(loadTimeoutRunnable, 30000);
     }
 
     private void cancelLoadWatchdog() {
@@ -624,6 +624,9 @@ public class MainActivity extends Activity {
                 injectAutoFillToken(view);
                 view.invalidate();
                 activateScreenPinningOnce();
+                if (tvWebErrorBanner != null) {
+                    tvWebErrorBanner.setVisibility(View.GONE);
+                }
             }
 
             @Override
