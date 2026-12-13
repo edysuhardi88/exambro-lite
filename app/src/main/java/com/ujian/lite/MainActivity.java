@@ -23,8 +23,8 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
-import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
+import android.webkit.JsResult;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
@@ -48,13 +48,11 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +70,7 @@ public class MainActivity extends Activity {
     private volatile String lastLoadedExamUrl = "";
     private volatile String enteredToken = "";
     private volatile String customWebViewUserAgent = "";
+    private volatile String cachedExamHtml = "";
 
     private final Set<String> validTokens = new HashSet<>();
     private String currentExitPin = "1234";
@@ -91,9 +90,9 @@ public class MainActivity extends Activity {
 
     private boolean isInExamMode = false;
     private boolean lockTaskStarted = false;
+    private int loadRequestSeq = 0;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private Runnable loadTimeoutRunnable;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -106,7 +105,6 @@ public class MainActivity extends Activity {
         );
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#F1F5F9")));
 
-        // Sembunyikan ActionBar bawaan & samakan warna Status Bar / Navigation Bar
         if (getActionBar() != null) {
             getActionBar().hide();
         }
@@ -134,7 +132,6 @@ public class MainActivity extends Activity {
 
         setContentView(rootContainer);
 
-        // Ambil token terbaru otomatis saat aplikasi dibuka
         fetchConfigFromServer(false);
     }
 
@@ -155,7 +152,6 @@ public class MainActivity extends Activity {
             webView.onResume();
             webView.resumeTimers();
             webView.invalidate();
-            webView.requestLayout();
         }
     }
 
@@ -176,7 +172,7 @@ public class MainActivity extends Activity {
         ));
         page.setGravity(Gravity.CENTER_HORIZONTAL);
 
-        // 1. Header Biru Melengkung di Bagian Atas
+        // 1. Header Biru Melengkung
         FrameLayout headerWrapper = new FrameLayout(this);
         headerWrapper.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -196,7 +192,6 @@ public class MainActivity extends Activity {
         headerBg.setBackground(headerGrad);
         headerWrapper.addView(headerBg);
 
-        // Wadah Putih Mengambang untuk Logo Sekolah
         FrameLayout logoCard = new FrameLayout(this);
         FrameLayout.LayoutParams logoCardParams = new FrameLayout.LayoutParams(dp(96), dp(96));
         logoCardParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
@@ -224,7 +219,7 @@ public class MainActivity extends Activity {
 
         page.addView(headerWrapper);
 
-        // 2. Judul & Subjudul Aplikasi
+        // 2. Judul & Subjudul
         TextView tvTitle = new TextView(this);
         tvTitle.setText("Exambro Lite");
         tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
@@ -253,7 +248,7 @@ public class MainActivity extends Activity {
         tvSubtitle.setLayoutParams(subParams);
         page.addView(tvSubtitle);
 
-        // 3. Kartu Utama Verifikasi Token
+        // 3. Kartu Verifikasi Token
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
@@ -286,7 +281,6 @@ public class MainActivity extends Activity {
         tvLabel.setLayoutParams(labelParams);
         card.addView(tvLabel);
 
-        // Input Token
         etToken = new EditText(this);
         etToken.setHint("Masukkan Token Ujian");
         etToken.setHintTextColor(Color.parseColor("#94A3B8"));
@@ -313,7 +307,6 @@ public class MainActivity extends Activity {
         etToken.setLayoutParams(inputParams);
         card.addView(etToken);
 
-        // Tombol Utama: MASUK UJIAN
         btnMasuk = new Button(this);
         btnMasuk.setText("MASUK UJIAN");
         btnMasuk.setAllCaps(true);
@@ -346,7 +339,6 @@ public class MainActivity extends Activity {
         });
         card.addView(btnMasuk);
 
-        // Tombol Sekunder: Perbarui Token & Link
         btnRefresh = new Button(this);
         btnRefresh.setText("Perbarui Token & Link");
         btnRefresh.setAllCaps(false);
@@ -378,7 +370,7 @@ public class MainActivity extends Activity {
 
         page.addView(card);
 
-        // 4. Badge Status Keamanan & Sinkronisasi
+        // 4. Badge Status
         tvStatusBadge = new TextView(this);
         tvStatusBadge.setText("● Menyinkronkan token dengan server...");
         tvStatusBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
@@ -395,7 +387,7 @@ public class MainActivity extends Activity {
         tvStatusBadge.setLayoutParams(badgeParams);
         page.addView(tvStatusBadge);
 
-        // 5. Footer Informasi
+        // 5. Footer
         TextView tvFooter = new TextView(this);
         tvFooter.setText("Mode Keamanan Aktif • Screenshot & Split Screen Diblokir");
         tvFooter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
@@ -451,16 +443,8 @@ public class MainActivity extends Activity {
                     if (tvWebErrorBanner != null) {
                         tvWebErrorBanner.setVisibility(View.GONE);
                     }
-                    if (webView != null) {
-                        webView.stopLoading();
-                        webView.onResume();
-                        webView.resumeTimers();
-                        startLoadWatchdog();
-                        webView.loadUrl(lastLoadedExamUrl);
-                    } else {
-                        createAndLoadFreshWebView(lastLoadedExamUrl);
-                    }
                     Toast.makeText(MainActivity.this, "Memuat ulang halaman ujian...", Toast.LENGTH_SHORT).show();
+                    loadExamPageViaBackgroundThread(true);
                 }
             }
         });
@@ -492,14 +476,12 @@ public class MainActivity extends Activity {
         examLayout.addView(topBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Indikator progres pemuatan halaman web CBT
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
         progressBar.setVisibility(View.GONE);
         examLayout.addView(progressBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
 
-        // Banner peringatan otomatis jika halaman web CBT gagal atau lambat dimuat
         tvWebErrorBanner = new TextView(this);
         tvWebErrorBanner.setBackgroundColor(Color.parseColor("#FEF2F2"));
         tvWebErrorBanner.setTextColor(Color.parseColor("#991B1B"));
@@ -509,7 +491,6 @@ public class MainActivity extends Activity {
         examLayout.addView(tvWebErrorBanner, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Wadah WebView
         webViewContainer = new FrameLayout(this);
         webViewContainer.setBackgroundColor(Color.parseColor("#F1F5F9"));
         examLayout.addView(webViewContainer, new LinearLayout.LayoutParams(
@@ -534,165 +515,10 @@ public class MainActivity extends Activity {
         return baseUrl + sep + key + "=" + encodedValue + fragment;
     }
 
-    private void startLoadWatchdog() {
-        cancelLoadWatchdog();
-        loadTimeoutRunnable = new Runnable() {
-            @Override
-            public void run() {
-                if (isInExamMode && progressBar != null && progressBar.getVisibility() == View.VISIBLE) {
-                    showWebBanner("Pemuatan tertahan (" + tvHeaderTitle.getText() + "). Periksa koneksi internet lalu tekan Muat Ulang.");
-                }
-            }
-        };
-        mainHandler.postDelayed(loadTimeoutRunnable, 20000);
-    }
-
-    private void cancelLoadWatchdog() {
-        if (loadTimeoutRunnable != null) {
-            mainHandler.removeCallbacks(loadTimeoutRunnable);
-            loadTimeoutRunnable = null;
-        }
-    }
-
-    private void destroyCurrentWebView() {
-        cancelLoadWatchdog();
+    private void ensureWebViewCreated() {
         if (webView != null) {
-            try {
-                webView.stopLoading();
-                webView.loadUrl("about:blank");
-                webView.setWebChromeClient(null);
-                webView.setWebViewClient(null);
-                webViewContainer.removeView(webView);
-                webView.destroy();
-            } catch (Exception ignored) {
-            }
-            webView = null;
+            return;
         }
-    }
-
-    private WebResourceResponse fetchMainHtmlForWebView(String targetUrl) {
-        String ua = customWebViewUserAgent;
-        String tokenSnapshot = enteredToken;
-
-        for (int attempt = 1; attempt <= 2; attempt++) {
-            HttpURLConnection conn = null;
-            try {
-                URL url = new URL(targetUrl);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setInstanceFollowRedirects(true);
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(8000);
-                conn.setUseCaches(false);
-                if (ua != null && !ua.isEmpty()) {
-                    conn.setRequestProperty("User-Agent", ua);
-                }
-                conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
-                conn.setRequestProperty("Cache-Control", "no-cache");
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    String cookies = CookieManager.getInstance().getCookie(targetUrl);
-                    if (cookies != null && !cookies.isEmpty()) {
-                        conn.setRequestProperty("Cookie", cookies);
-                    }
-                }
-
-                int code = conn.getResponseCode();
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    Map<String, List<String>> headerFields = conn.getHeaderFields();
-                    if (headerFields != null) {
-                        List<String> setCookies = headerFields.get("Set-Cookie");
-                        if (setCookies == null) {
-                            setCookies = headerFields.get("set-cookie");
-                        }
-                        if (setCookies != null) {
-                            for (String c : setCookies) {
-                                CookieManager.getInstance().setCookie(targetUrl, c);
-                            }
-                            CookieManager.getInstance().flush();
-                        }
-                    }
-                }
-
-                InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
-                if (is == null) {
-                    continue;
-                }
-
-                ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-                byte[] chunk = new byte[4096];
-                int n;
-                while ((n = is.read(chunk)) != -1) {
-                    buffer.write(chunk, 0, n);
-                }
-                is.close();
-
-                String html = buffer.toString("UTF-8");
-
-                // Sisipkan token langsung di <head> agar terbaca 0 ms tanpa menunggu onPageFinished
-                if (tokenSnapshot != null && !tokenSnapshot.isEmpty()) {
-                    String quoted = JSONObject.quote(tokenSnapshot);
-                    String earlyScript = "<script>window.EXAMBRO_TOKEN=" + quoted +
-                            ";try{sessionStorage.setItem('exambro_token'," + quoted +
-                            ");localStorage.setItem('exambro_token'," + quoted + ");}catch(e){}</script>";
-                    int headIdx = html.toLowerCase().indexOf("<head>");
-                    if (headIdx != -1) {
-                        html = html.substring(0, headIdx + 6) + earlyScript + html.substring(headIdx + 6);
-                    } else {
-                        html = earlyScript + html;
-                    }
-                }
-
-                Map<String, String> respHeaders = new HashMap<>();
-                respHeaders.put("Cache-Control", "no-store");
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    return new WebResourceResponse(
-                            "text/html",
-                            "UTF-8",
-                            code,
-                            "OK",
-                            respHeaders,
-                            new ByteArrayInputStream(html.getBytes("UTF-8"))
-                    );
-                } else {
-                    return new WebResourceResponse(
-                            "text/html",
-                            "UTF-8",
-                            new ByteArrayInputStream(html.getBytes("UTF-8"))
-                    );
-                }
-            } catch (final Exception e) {
-                if (attempt == 2) {
-                    String errHtml = "<!DOCTYPE html><html><head><meta charset='UTF-8'>" +
-                            "<meta name='viewport' content='width=device-width,initial-scale=1.0'></head>" +
-                            "<body style='margin:0;font-family:sans-serif;background:#f1f5f9;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px;box-sizing:border-box;'>" +
-                            "<div style='background:#fff;max-width:400px;width:100%;padding:24px;border-radius:16px;box-shadow:0 4px 16px rgba(0,0,0,.08);text-align:center;'>" +
-                            "<div style='color:#dc2626;font-weight:700;font-size:15px;margin-bottom:8px;'>Koneksi ke Server CBT Tertahan</div>" +
-                            "<p style='color:#475569;font-size:13px;line-height:1.5;margin:0 0 16px;'>" +
-                            String.valueOf(e.getMessage()).replace("<", "&lt;") + "</p>" +
-                            "<button onclick='location.reload()' style='background:#2563eb;color:#fff;border:none;padding:12px 20px;border-radius:10px;font-weight:700;font-size:14px;width:100%;'>Muat Ulang Sekarang</button>" +
-                            "</div></body></html>";
-                    try {
-                        return new WebResourceResponse(
-                                "text/html",
-                                "UTF-8",
-                                new ByteArrayInputStream(errHtml.getBytes("UTF-8"))
-                        );
-                    } catch (Exception ignored) {
-                    }
-                }
-            } finally {
-                if (conn != null) {
-                    conn.disconnect();
-                }
-            }
-        }
-        return null;
-    }
-
-    private void createAndLoadFreshWebView(String urlToLoad) {
-        destroyCurrentWebView();
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#F1F5F9"));
@@ -723,12 +549,8 @@ public class MainActivity extends Activity {
                     if (newProgress < 100) {
                         progressBar.setVisibility(View.VISIBLE);
                         progressBar.setProgress(newProgress);
-                        if (tvHeaderTitle != null) {
-                            tvHeaderTitle.setText("Memuat " + newProgress + "%...");
-                        }
                     } else {
                         progressBar.setVisibility(View.GONE);
-                        cancelLoadWatchdog();
                         if (tvHeaderTitle != null) {
                             tvHeaderTitle.setText("Exambro Lite • Mode Ujian");
                         }
@@ -737,11 +559,49 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
-                if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                    showWebBanner("Error Skrip CBT: " + consoleMessage.message());
+            public boolean onJsAlert(WebView view, String url, String message, final JsResult result) {
+                if (isFinishing()) {
+                    result.cancel();
+                    return true;
                 }
-                return super.onConsoleMessage(consoleMessage);
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Informasi Ujian")
+                        .setMessage(message)
+                        .setCancelable(false)
+                        .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                result.confirm();
+                            }
+                        })
+                        .show();
+                return true;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView view, String url, String message, final JsResult result) {
+                if (isFinishing()) {
+                    result.cancel();
+                    return true;
+                }
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Konfirmasi")
+                        .setMessage(message)
+                        .setCancelable(false)
+                        .setPositiveButton("Ya", new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                result.confirm();
+                            }
+                        })
+                        .setNegativeButton("Batal", new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                result.cancel();
+                            }
+                        })
+                        .show();
+                return true;
             }
         });
 
@@ -752,54 +612,15 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && request != null && request.isForMainFrame()) {
-                    Uri reqUri = request.getUrl();
-                    if (reqUri != null && "GET".equalsIgnoreCase(request.getMethod())) {
-                        String scheme = reqUri.getScheme();
-                        if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
-                            return fetchMainHtmlForWebView(reqUri.toString());
-                        }
-                    }
-                }
-                return super.shouldInterceptRequest(view, request);
-            }
-
-            @Override
-            public void onLoadResource(WebView view, String url) {
-                super.onLoadResource(view, url);
-                if (progressBar != null && progressBar.getVisibility() == View.VISIBLE && tvHeaderTitle != null && url != null) {
-                    try {
-                        String host = Uri.parse(url).getHost();
-                        if (host != null && !host.isEmpty()) {
-                            tvHeaderTitle.setText("Memuat " + progressBar.getProgress() + "% (" + host + ")");
-                        }
-                    } catch (Exception ignored) {
-                    }
-                }
-            }
-
-            @Override
-            public void onPageCommitVisible(WebView view, String url) {
-                super.onPageCommitVisible(view, url);
-                injectAutoFillToken(view);
-                view.invalidate();
-            }
-
-            @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                cancelLoadWatchdog();
                 if (progressBar != null) {
                     progressBar.setVisibility(View.GONE);
-                }
-                if (tvWebErrorBanner != null) {
-                    tvWebErrorBanner.setVisibility(View.GONE);
                 }
                 if (tvHeaderTitle != null) {
                     tvHeaderTitle.setText("Exambro Lite • Mode Ujian");
                 }
-                injectAutoFillToken(view);
+                injectExambroHelpers(view);
                 view.invalidate();
                 activateScreenPinningOnce();
             }
@@ -808,38 +629,25 @@ public class MainActivity extends Activity {
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 super.onReceivedError(view, request, error);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && request.isForMainFrame()) {
-                    cancelLoadWatchdog();
-                    if (progressBar != null) {
-                        progressBar.setVisibility(View.GONE);
-                    }
                     showWebBanner("Gagal memuat halaman (" + error.getErrorCode() + "): " + error.getDescription());
-                }
-            }
-
-            @Override
-            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
-                super.onReceivedHttpError(view, request, errorResponse);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && request.isForMainFrame()) {
-                    cancelLoadWatchdog();
-                    showWebBanner("Server CBT merespons HTTP " + errorResponse.getStatusCode());
                 }
             }
 
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 handler.cancel();
-                cancelLoadWatchdog();
                 showWebBanner("Koneksi aman SSL gagal diverifikasi. Periksa tanggal & jam di HP.");
             }
 
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                destroyCurrentWebView();
                 if (isInExamMode && !lastLoadedExamUrl.isEmpty()) {
-                    webViewContainer.post(new Runnable() {
+                    mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
                             if (isInExamMode) {
-                                createAndLoadFreshWebView(lastLoadedExamUrl);
+                                loadExamPageViaBackgroundThread(false);
                             }
                         }
                     });
@@ -849,17 +657,159 @@ public class MainActivity extends Activity {
         });
 
         webViewContainer.addView(webView);
-        startLoadWatchdog();
-        webView.loadUrl(urlToLoad);
+    }
 
-        webViewContainer.postDelayed(new Runnable() {
+    private void destroyCurrentWebView() {
+        if (webView != null) {
+            try {
+                webView.stopLoading();
+                webView.setWebChromeClient(null);
+                webView.setWebViewClient(null);
+                webViewContainer.removeView(webView);
+                webView.destroy();
+            } catch (Exception ignored) {
+            }
+            webView = null;
+        }
+    }
+
+    private String buildEarlyBootScript() {
+        String quoted = JSONObject.quote(enteredToken == null ? "" : enteredToken);
+        return "<script>" +
+                "window.EXAMBRO_TOKEN=" + quoted + ";" +
+                "try{sessionStorage.setItem('exambro_token'," + quoted + ");localStorage.setItem('exambro_token'," + quoted + ");}catch(e){}" +
+                "</script>";
+    }
+
+    private void loadExamPageViaBackgroundThread(final boolean forceRefreshFromServer) {
+        ensureWebViewCreated();
+        final int currentSeq = ++loadRequestSeq;
+        final String targetUrl = lastLoadedExamUrl;
+
+        if (progressBar != null) {
+            progressBar.setVisibility(View.VISIBLE);
+            progressBar.setProgress(25);
+        }
+        if (tvHeaderTitle != null) {
+            tvHeaderTitle.setText("Memuat halaman ujian...");
+        }
+
+        new Thread(new Runnable() {
             @Override
             public void run() {
-                if (isInExamMode) {
-                    activateScreenPinningOnce();
+                String htmlResult = (!forceRefreshFromServer && !cachedExamHtml.isEmpty()) ? cachedExamHtml : null;
+                String errorMsg = null;
+
+                if (htmlResult == null) {
+                    HttpURLConnection conn = null;
+                    try {
+                        URL url = new URL(targetUrl);
+                        conn = (HttpURLConnection) url.openConnection();
+                        conn.setRequestMethod("GET");
+                        conn.setInstanceFollowRedirects(true);
+                        conn.setConnectTimeout(7000);
+                        conn.setReadTimeout(7000);
+                        conn.setUseCaches(false);
+                        if (customWebViewUserAgent != null && !customWebViewUserAgent.isEmpty()) {
+                            conn.setRequestProperty("User-Agent", customWebViewUserAgent);
+                        }
+                        conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            String cookies = CookieManager.getInstance().getCookie(targetUrl);
+                            if (cookies != null && !cookies.isEmpty()) {
+                                conn.setRequestProperty("Cookie", cookies);
+                            }
+                        }
+
+                        int code = conn.getResponseCode();
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            Map<String, List<String>> headerFields = conn.getHeaderFields();
+                            if (headerFields != null) {
+                                List<String> setCookies = headerFields.get("Set-Cookie");
+                                if (setCookies == null) {
+                                    setCookies = headerFields.get("set-cookie");
+                                }
+                                if (setCookies != null) {
+                                    for (String c : setCookies) {
+                                        CookieManager.getInstance().setCookie(targetUrl, c);
+                                    }
+                                    CookieManager.getInstance().flush();
+                                }
+                            }
+                        }
+
+                        InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                        if (is != null) {
+                            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                            byte[] chunk = new byte[4096];
+                            int n;
+                            while ((n = is.read(chunk)) != -1) {
+                                buffer.write(chunk, 0, n);
+                            }
+                            is.close();
+                            String downloaded = buffer.toString("UTF-8");
+                            if (downloaded != null && downloaded.length() > 100) {
+                                htmlResult = downloaded;
+                                cachedExamHtml = downloaded;
+                            }
+                        }
+                    } catch (Exception e) {
+                        errorMsg = e.getMessage();
+                        if (!cachedExamHtml.isEmpty()) {
+                            htmlResult = cachedExamHtml;
+                        }
+                    } finally {
+                        if (conn != null) {
+                            conn.disconnect();
+                        }
+                    }
                 }
+
+                final String finalRawHtml = htmlResult;
+                final String finalErr = errorMsg;
+
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!isInExamMode || currentSeq != loadRequestSeq) {
+                            return;
+                        }
+                        ensureWebViewCreated();
+                        if (finalRawHtml != null) {
+                            String boot = buildEarlyBootScript();
+                            String injectedHtml;
+                            int headIdx = finalRawHtml.toLowerCase().indexOf("<head>");
+                            if (headIdx != -1) {
+                                injectedHtml = finalRawHtml.substring(0, headIdx + 6) + boot + finalRawHtml.substring(headIdx + 6);
+                            } else {
+                                injectedHtml = boot + finalRawHtml;
+                            }
+
+                            if (progressBar != null) {
+                                progressBar.setProgress(75);
+                            }
+                            webView.stopLoading();
+                            webView.loadDataWithBaseURL(
+                                    targetUrl,
+                                    injectedHtml,
+                                    "text/html",
+                                    "UTF-8",
+                                    targetUrl
+                            );
+                        } else {
+                            if (progressBar != null) {
+                                progressBar.setVisibility(View.GONE);
+                            }
+                            if (tvHeaderTitle != null) {
+                                tvHeaderTitle.setText("Exambro Lite • Mode Ujian");
+                            }
+                            showWebBanner("Gagal mengunduh halaman ujian (" + (finalErr != null ? finalErr : "timeout") + "). Periksa koneksi lalu tekan Muat Ulang.");
+                        }
+                    }
+                });
             }
-        }, 2500);
+        }).start();
     }
 
     private void showWebBanner(final String message) {
@@ -1056,15 +1006,7 @@ public class MainActivity extends Activity {
         }
 
         lastLoadedExamUrl = appendQueryParam(currentExamUrl, "exambro_token", Uri.encode(enteredToken));
-
-        webViewContainer.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (isInExamMode) {
-                    createAndLoadFreshWebView(lastLoadedExamUrl);
-                }
-            }
-        }, 200);
+        loadExamPageViaBackgroundThread(false);
     }
 
     private void showExitPinDialog() {
@@ -1124,77 +1066,77 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    private void injectAutoFillToken(WebView view) {
-        if (enteredToken == null || enteredToken.isEmpty()) {
-            return;
-        }
-
-        String quotedToken = JSONObject.quote(enteredToken);
+    private void injectExambroHelpers(WebView view) {
+        String quotedToken = JSONObject.quote(enteredToken == null ? "" : enteredToken);
         String js =
                 "(function(tok){" +
-                "  if(!tok) return;" +
-                "  try {" +
-                "    if(navigator.serviceWorker && navigator.serviceWorker.getRegistrations){" +
-                "      navigator.serviceWorker.getRegistrations().then(function(regs){" +
-                "        for(var r = 0; r < regs.length; r++){ regs[r].unregister(); }" +
-                "      });" +
-                "    }" +
-                "  } catch(e) {}" +
                 "  window.EXAMBRO_TOKEN = tok;" +
                 "  try { sessionStorage.setItem('exambro_token', tok); localStorage.setItem('exambro_token', tok); } catch(e) {}" +
-                "  function isTokenField(el){" +
-                "    var meta = ((el.id || '') + ' ' + (el.name || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();" +
-                "    if(meta.indexOf('token') !== -1 || meta.indexOf('kode') !== -1) return true;" +
-                "    if(el.id){" +
-                "      var lbl = document.querySelector('label[for=\"' + el.id.replace(/\"/g, '') + '\"]');" +
-                "      if(lbl && /token|kode/i.test(lbl.textContent || '')) return true;" +
-                "    }" +
-                "    var wrap = el.closest('label, .form-group, .input-group, div');" +
-                "    if(wrap && wrap.querySelectorAll('input:not([type=\"hidden\"])').length === 1){" +
-                "      var txt = (wrap.innerText || '').slice(0, 120).toLowerCase();" +
-                "      if(txt.indexOf('token') !== -1 || txt.indexOf('kode') !== -1) return true;" +
-                "    }" +
-                "    return false;" +
-                "  }" +
-                "  function renderTokenText(el, val){" +
-                "    el.readOnly = true;" +
-                "    el.style.display = 'none';" +
-                "    var badge = el.parentNode && el.parentNode.querySelector('.exambro-token-text');" +
-                "    if(!badge){" +
-                "      badge = document.createElement('div');" +
-                "      badge.className = 'exambro-token-text';" +
-                "      badge.style.cssText = 'padding:10px 14px;border-radius:8px;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;font-weight:700;font-size:15px;letter-spacing:1px;display:flex;align-items:center;justify-content:space-between;margin-top:4px;';" +
-                "      el.parentNode.insertBefore(badge, el.nextSibling);" +
-                "    }" +
-                "    badge.innerHTML = '<span>' + val + '</span><span style=\"font-size:11px;font-weight:600;background:#dcfce7;padding:2px 8px;border-radius:999px;\">Terisi Otomatis</span>';" +
-                "  }" +
-                "  function fillToken(){" +
-                "    var inputs = document.querySelectorAll('input:not([type=\"hidden\"]):not([type=\"submit\"]):not([type=\"button\"]):not([type=\"checkbox\"]):not([type=\"radio\"])');" +
+                "  function fillTokenClean(){" +
+                "    if(!tok) return;" +
+                "    var inputs = document.querySelectorAll('input:not([type=\"hidden\"]):not([type=\"submit\"]):not([type=\"button\"])');" +
                 "    var desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');" +
                 "    var setter = desc && desc.set;" +
                 "    for(var i = 0; i < inputs.length; i++){" +
                 "      var el = inputs[i];" +
-                "      if(isTokenField(el)){" +
+                "      var meta = ((el.id || '') + ' ' + (el.name || '') + ' ' + (el.placeholder || '')).toLowerCase();" +
+                "      if(meta.indexOf('token') !== -1){" +
                 "        if(el.value !== tok){" +
                 "          if(setter){ setter.call(el, tok); } else { el.value = tok; }" +
                 "          el.dispatchEvent(new Event('input', { bubbles: true }));" +
                 "          el.dispatchEvent(new Event('change', { bubbles: true }));" +
                 "        }" +
-                "        renderTokenText(el, tok);" +
+                "        el.readOnly = true;" +
                 "      }" +
                 "    }" +
                 "  }" +
-                "  fillToken();" +
-                "  var tries = 0;" +
-                "  clearInterval(window._exambroTimer);" +
-                "  window._exambroTimer = setInterval(function(){" +
-                "    fillToken();" +
-                "    if(++tries >= 15) clearInterval(window._exambroTimer);" +
-                "  }, 400);" +
-                "  if(!window._exambroObserver && document.body){" +
-                "    window._exambroObserver = new MutationObserver(fillToken);" +
-                "    window._exambroObserver.observe(document.body, { childList: true, subtree: true });" +
+                "  function enableTouchSelectFallback(){" +
+                "    var selects = document.querySelectorAll('select');" +
+                "    for(var i = 0; i < selects.length; i++){" +
+                "      var sel = selects[i];" +
+                "      if(sel.dataset.exambroSelectBound) continue;" +
+                "      sel.dataset.exambroSelectBound = '1';" +
+                "      sel.addEventListener('click', function(e){" +
+                "        var targetSel = this;" +
+                "        if(targetSel.options.length <= 1) return;" +
+                "        e.preventDefault();" +
+                "        var oldModal = document.getElementById('exambro-select-modal');" +
+                "        if(oldModal) oldModal.remove();" +
+                "        var overlay = document.createElement('div');" +
+                "        overlay.id = 'exambro-select-modal';" +
+                "        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;';" +
+                "        var box = document.createElement('div');" +
+                "        box.style.cssText = 'background:#fff;width:100%;max-width:380px;max-height:75vh;overflow-y:auto;border-radius:16px;padding:12px;box-shadow:0 12px 32px rgba(0,0,0,0.2);';" +
+                "        for(var j = 0; j < targetSel.options.length; j++){" +
+                "          (function(opt){" +
+                "            var item = document.createElement('button');" +
+                "            item.type = 'button';" +
+                "            item.textContent = opt.text;" +
+                "            var active = (opt.value === targetSel.value);" +
+                "            item.style.cssText = 'display:block;width:100%;text-align:left;padding:12px 14px;margin:4px 0;border-radius:10px;border:1px solid ' + (active ? '#2563eb' : '#e2e8f0') + ';background:' + (active ? '#eff6ff' : '#fff') + ';color:#0f172a;font-size:14px;font-weight:' + (active ? '700' : '500') + ';';" +
+                "            item.onclick = function(){" +
+                "              targetSel.value = opt.value;" +
+                "              targetSel.dispatchEvent(new Event('change', { bubbles: true }));" +
+                "              overlay.remove();" +
+                "            };" +
+                "            box.appendChild(item);" +
+                "          })(targetSel.options[j]);" +
+                "        }" +
+                "        overlay.onclick = function(ev){ if(ev.target === overlay) overlay.remove(); };" +
+                "        overlay.appendChild(box);" +
+                "        document.body.appendChild(overlay);" +
+                "      });" +
+                "    }" +
                 "  }" +
+                "  fillTokenClean();" +
+                "  enableTouchSelectFallback();" +
+                "  var count = 0;" +
+                "  clearInterval(window._exambroBootTimer);" +
+                "  window._exambroBootTimer = setInterval(function(){" +
+                "    fillTokenClean();" +
+                "    enableTouchSelectFallback();" +
+                "    if(++count >= 12) clearInterval(window._exambroBootTimer);" +
+                "  }, 500);" +
                 "})(" + quotedToken + ");";
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
