@@ -24,6 +24,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.ConsoleMessage;
+import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
@@ -47,10 +48,16 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public class MainActivity extends Activity {
@@ -61,10 +68,12 @@ public class MainActivity extends Activity {
     private static final String APP_SECRET_KEY =
             "KUNCI_RAHASIA_SEKOLAH_2026";
 
-    private String currentExamUrl = "";
-    private String lastLoadedExamUrl = "";
+    private volatile String currentExamUrl = "";
+    private volatile String lastLoadedExamUrl = "";
+    private volatile String enteredToken = "";
+    private volatile String customWebViewUserAgent = "";
+
     private final Set<String> validTokens = new HashSet<>();
-    private String enteredToken = "";
     private String currentExitPin = "1234";
 
     private FrameLayout rootContainer;
@@ -442,25 +451,15 @@ public class MainActivity extends Activity {
                     if (tvWebErrorBanner != null) {
                         tvWebErrorBanner.setVisibility(View.GONE);
                     }
-                    // Lepas kunci layar sementara agar WebView merender ulang persis seperti percobaan pertama
-                    if (lockTaskStarted) {
-                        lockTaskStarted = false;
-                        try {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                                stopLockTask();
-                            }
-                        } catch (Exception ignored) {
-                        }
+                    if (webView != null) {
+                        webView.stopLoading();
+                        webView.onResume();
+                        webView.resumeTimers();
+                        startLoadWatchdog();
+                        webView.loadUrl(lastLoadedExamUrl);
+                    } else {
+                        createAndLoadFreshWebView(lastLoadedExamUrl);
                     }
-                    destroyCurrentWebView();
-                    webViewContainer.postDelayed(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (isInExamMode) {
-                                createAndLoadFreshWebView(lastLoadedExamUrl);
-                            }
-                        }
-                    }, 150);
                     Toast.makeText(MainActivity.this, "Memuat ulang halaman ujian...", Toast.LENGTH_SHORT).show();
                 }
             }
@@ -541,7 +540,7 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 if (isInExamMode && progressBar != null && progressBar.getVisibility() == View.VISIBLE) {
-                    showWebBanner("Pemuatan tertahan lebih dari 20 detik (" + tvHeaderTitle.getText() + "). Periksa koneksi internet lalu tekan Muat Ulang.");
+                    showWebBanner("Pemuatan tertahan (" + tvHeaderTitle.getText() + "). Periksa koneksi internet lalu tekan Muat Ulang.");
                 }
             }
         };
@@ -571,6 +570,127 @@ public class MainActivity extends Activity {
         }
     }
 
+    private WebResourceResponse fetchMainHtmlForWebView(String targetUrl) {
+        String ua = customWebViewUserAgent;
+        String tokenSnapshot = enteredToken;
+
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(targetUrl);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                conn.setUseCaches(false);
+                if (ua != null && !ua.isEmpty()) {
+                    conn.setRequestProperty("User-Agent", ua);
+                }
+                conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+                conn.setRequestProperty("Cache-Control", "no-cache");
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    String cookies = CookieManager.getInstance().getCookie(targetUrl);
+                    if (cookies != null && !cookies.isEmpty()) {
+                        conn.setRequestProperty("Cookie", cookies);
+                    }
+                }
+
+                int code = conn.getResponseCode();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    Map<String, List<String>> headerFields = conn.getHeaderFields();
+                    if (headerFields != null) {
+                        List<String> setCookies = headerFields.get("Set-Cookie");
+                        if (setCookies == null) {
+                            setCookies = headerFields.get("set-cookie");
+                        }
+                        if (setCookies != null) {
+                            for (String c : setCookies) {
+                                CookieManager.getInstance().setCookie(targetUrl, c);
+                            }
+                            CookieManager.getInstance().flush();
+                        }
+                    }
+                }
+
+                InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                if (is == null) {
+                    continue;
+                }
+
+                ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                byte[] chunk = new byte[4096];
+                int n;
+                while ((n = is.read(chunk)) != -1) {
+                    buffer.write(chunk, 0, n);
+                }
+                is.close();
+
+                String html = buffer.toString("UTF-8");
+
+                // Sisipkan token langsung di <head> agar terbaca 0 ms tanpa menunggu onPageFinished
+                if (tokenSnapshot != null && !tokenSnapshot.isEmpty()) {
+                    String quoted = JSONObject.quote(tokenSnapshot);
+                    String earlyScript = "<script>window.EXAMBRO_TOKEN=" + quoted +
+                            ";try{sessionStorage.setItem('exambro_token'," + quoted +
+                            ");localStorage.setItem('exambro_token'," + quoted + ");}catch(e){}</script>";
+                    int headIdx = html.toLowerCase().indexOf("<head>");
+                    if (headIdx != -1) {
+                        html = html.substring(0, headIdx + 6) + earlyScript + html.substring(headIdx + 6);
+                    } else {
+                        html = earlyScript + html;
+                    }
+                }
+
+                Map<String, String> respHeaders = new HashMap<>();
+                respHeaders.put("Cache-Control", "no-store");
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    return new WebResourceResponse(
+                            "text/html",
+                            "UTF-8",
+                            code,
+                            "OK",
+                            respHeaders,
+                            new ByteArrayInputStream(html.getBytes("UTF-8"))
+                    );
+                } else {
+                    return new WebResourceResponse(
+                            "text/html",
+                            "UTF-8",
+                            new ByteArrayInputStream(html.getBytes("UTF-8"))
+                    );
+                }
+            } catch (final Exception e) {
+                if (attempt == 2) {
+                    String errHtml = "<!DOCTYPE html><html><head><meta charset='UTF-8'>" +
+                            "<meta name='viewport' content='width=device-width,initial-scale=1.0'></head>" +
+                            "<body style='margin:0;font-family:sans-serif;background:#f1f5f9;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px;box-sizing:border-box;'>" +
+                            "<div style='background:#fff;max-width:400px;width:100%;padding:24px;border-radius:16px;box-shadow:0 4px 16px rgba(0,0,0,.08);text-align:center;'>" +
+                            "<div style='color:#dc2626;font-weight:700;font-size:15px;margin-bottom:8px;'>Koneksi ke Server CBT Tertahan</div>" +
+                            "<p style='color:#475569;font-size:13px;line-height:1.5;margin:0 0 16px;'>" +
+                            String.valueOf(e.getMessage()).replace("<", "&lt;") + "</p>" +
+                            "<button onclick='location.reload()' style='background:#2563eb;color:#fff;border:none;padding:12px 20px;border-radius:10px;font-weight:700;font-size:14px;width:100%;'>Muat Ulang Sekarang</button>" +
+                            "</div></body></html>";
+                    try {
+                        return new WebResourceResponse(
+                                "text/html",
+                                "UTF-8",
+                                new ByteArrayInputStream(errHtml.getBytes("UTF-8"))
+                        );
+                    } catch (Exception ignored) {
+                    }
+                }
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        }
+        return null;
+    }
+
     private void createAndLoadFreshWebView(String urlToLoad) {
         destroyCurrentWebView();
 
@@ -593,7 +713,8 @@ public class MainActivity extends Activity {
         }
 
         String defaultUA = settings.getUserAgentString();
-        settings.setUserAgentString(defaultUA + " ExambroLite/" + APP_SECRET_KEY);
+        customWebViewUserAgent = defaultUA + " ExambroLite/" + APP_SECRET_KEY;
+        settings.setUserAgentString(customWebViewUserAgent);
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -628,6 +749,20 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return false;
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && request != null && request.isForMainFrame()) {
+                    Uri reqUri = request.getUrl();
+                    if (reqUri != null && "GET".equalsIgnoreCase(request.getMethod())) {
+                        String scheme = reqUri.getScheme();
+                        if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+                            return fetchMainHtmlForWebView(reqUri.toString());
+                        }
+                    }
+                }
+                return super.shouldInterceptRequest(view, request);
             }
 
             @Override
