@@ -2,6 +2,7 @@ package com.ujian.lite;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -18,9 +19,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.ConsoleMessage;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -61,14 +65,17 @@ public class MainActivity extends Activity {
     private FrameLayout rootContainer;
     private ScrollView loginScreen;
     private LinearLayout examScreen;
+    private FrameLayout webViewContainer;
     private WebView webView;
     private ProgressBar progressBar;
+    private TextView tvWebErrorBanner;
     private EditText etToken;
     private Button btnMasuk;
     private Button btnRefresh;
     private TextView tvStatusBadge;
 
     private boolean isInExamMode = false;
+    private boolean lockTaskStarted = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -126,7 +133,6 @@ public class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        // Paksa WebView menggambar ulang layar begitu dialog sistem Screen Pinning ditutup
         if (hasFocus && isInExamMode && webView != null) {
             webView.onResume();
             webView.resumeTimers();
@@ -407,7 +413,6 @@ public class MainActivity extends Activity {
         topBar.addView(tvHeaderTitle, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Tombol Muat Ulang halaman CBT jika koneksi sempat tersendat
         Button btnReload = new Button(this);
         btnReload.setText("Muat Ulang");
         btnReload.setTextColor(Color.WHITE);
@@ -423,9 +428,11 @@ public class MainActivity extends Activity {
         btnReload.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (webView != null && !lastLoadedExamUrl.isEmpty()) {
-                    webView.stopLoading();
-                    webView.loadUrl(lastLoadedExamUrl);
+                if (!lastLoadedExamUrl.isEmpty()) {
+                    if (tvWebErrorBanner != null) {
+                        tvWebErrorBanner.setVisibility(View.GONE);
+                    }
+                    createAndLoadFreshWebView(lastLoadedExamUrl);
                     Toast.makeText(MainActivity.this, "Memuat ulang halaman ujian...", Toast.LENGTH_SHORT).show();
                 }
             }
@@ -465,9 +472,49 @@ public class MainActivity extends Activity {
         examLayout.addView(progressBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
 
+        // Banner peringatan otomatis jika halaman web CBT gagal/terhambat dimuat
+        tvWebErrorBanner = new TextView(this);
+        tvWebErrorBanner.setBackgroundColor(Color.parseColor("#FEF2F2"));
+        tvWebErrorBanner.setTextColor(Color.parseColor("#991B1B"));
+        tvWebErrorBanner.setTextSize(12);
+        tvWebErrorBanner.setPadding(dp(12), dp(8), dp(12), dp(8));
+        tvWebErrorBanner.setVisibility(View.GONE);
+        examLayout.addView(tvWebErrorBanner, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Wadah WebView yang akan diisi instance WebView baru setelah ukuran layar stabil
+        webViewContainer = new FrameLayout(this);
+        webViewContainer.setBackgroundColor(Color.parseColor("#F1F5F9"));
+        examLayout.addView(webViewContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        return examLayout;
+    }
+
+    private void destroyCurrentWebView() {
+        if (webView != null) {
+            try {
+                webView.stopLoading();
+                webView.loadUrl("about:blank");
+                webView.setWebChromeClient(null);
+                webView.setWebViewClient(null);
+                webViewContainer.removeView(webView);
+                webView.destroy();
+            } catch (Exception ignored) {
+            }
+            webView = null;
+        }
+    }
+
+    private void createAndLoadFreshWebView(String urlToLoad) {
+        destroyCurrentWebView();
+
         webView = new WebView(this);
-        webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
         webView.setBackgroundColor(Color.parseColor("#F1F5F9"));
+        webView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -495,6 +542,14 @@ public class MainActivity extends Activity {
                     }
                 }
             }
+
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
+                if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    showWebBanner("Error Skrip CBT: " + consoleMessage.message());
+                }
+                return super.onConsoleMessage(consoleMessage);
+            }
         });
 
         webView.setWebViewClient(new WebViewClient() {
@@ -511,6 +566,7 @@ public class MainActivity extends Activity {
                 }
                 injectAutoFillToken(view);
                 view.invalidate();
+                activateScreenPinningOnce();
             }
 
             @Override
@@ -519,24 +575,74 @@ public class MainActivity extends Activity {
                 if (progressBar != null) {
                     progressBar.setVisibility(View.GONE);
                 }
-                Toast.makeText(MainActivity.this,
-                        "Gagal memuat halaman (" + errorCode + "): " + description,
-                        Toast.LENGTH_LONG).show();
+                showWebBanner("Gagal memuat (" + errorCode + "): " + description + " — " + failingUrl);
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+                super.onReceivedHttpError(view, request, errorResponse);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && request.isForMainFrame()) {
+                    showWebBanner("Server CBT merespons HTTP " + errorResponse.getStatusCode() + " pada " + request.getUrl());
+                }
             }
 
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 if (isInExamMode && !lastLoadedExamUrl.isEmpty()) {
-                    view.loadUrl(lastLoadedExamUrl);
+                    createAndLoadFreshWebView(lastLoadedExamUrl);
                 }
                 return true;
             }
         });
 
-        examLayout.addView(webView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        webViewContainer.addView(webView);
+        webView.loadUrl(urlToLoad);
 
-        return examLayout;
+        // Cadangan pengaktifan Screen Pinning jika sumber daya pihak ketiga lambat selesai
+        webViewContainer.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isInExamMode) {
+                    activateScreenPinningOnce();
+                }
+            }
+        }, 2500);
+    }
+
+    private void showWebBanner(final String message) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (tvWebErrorBanner != null) {
+                    tvWebErrorBanner.setText(message);
+                    tvWebErrorBanner.setVisibility(View.VISIBLE);
+                }
+            }
+        });
+    }
+
+    private void activateScreenPinningOnce() {
+        if (lockTaskStarted) {
+            return;
+        }
+        lockTaskStarted = true;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                startLockTask();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void hideSoftKeyboard() {
+        try {
+            etToken.clearFocus();
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null && getWindow().getDecorView() != null) {
+                imm.hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(), 0);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void setBadgeStyle(String bgHex, String strokeHex, String textHex) {
@@ -686,28 +792,29 @@ public class MainActivity extends Activity {
 
         enteredToken = input;
         isInExamMode = true;
+        lockTaskStarted = false;
+
+        // Tutup keyboard lebih dulu agar tidak menyisakan blok putih di setengah layar bawah
+        hideSoftKeyboard();
+
         loginScreen.setVisibility(View.GONE);
         examScreen.setVisibility(View.VISIBLE);
-
-        webView.onResume();
-        webView.resumeTimers();
+        if (tvWebErrorBanner != null) {
+            tvWebErrorBanner.setVisibility(View.GONE);
+        }
 
         String separator = currentExamUrl.contains("?") ? "&" : "?";
         lastLoadedExamUrl = currentExamUrl + separator + "exambro_token=" + Uri.encode(enteredToken);
-        webView.loadUrl(lastLoadedExamUrl);
 
-        // Aktifkan Screen Pinning dengan jeda singkat agar permukaan WebView stabil
-        webView.postDelayed(new Runnable() {
+        // Beri jeda 200 ms agar animasi tutup keyboard selesai sebelum WebView dibuat
+        webViewContainer.postDelayed(new Runnable() {
             @Override
             public void run() {
-                try {
-                    if (isInExamMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        startLockTask();
-                    }
-                } catch (Exception ignored) {
+                if (isInExamMode) {
+                    createAndLoadFreshWebView(lastLoadedExamUrl);
                 }
             }
-        }, 400);
+        }, 200);
     }
 
     private void showExitPinDialog() {
@@ -726,11 +833,8 @@ public class MainActivity extends Activity {
                         String enteredPin = pinInput.getText().toString().trim();
                         if (enteredPin.equals(currentExitPin)) {
                             isInExamMode = false;
-                            if (webView != null) {
-                                webView.stopLoading();
-                                webView.clearCache(true);
-                                webView.loadUrl("about:blank");
-                            }
+                            lockTaskStarted = false;
+                            destroyCurrentWebView();
                             try {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                                     stopLockTask();
@@ -754,7 +858,7 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (isInExamMode) {
-            if (webView.canGoBack()) {
+            if (webView != null && webView.canGoBack()) {
                 webView.goBack();
             } else {
                 showExitPinDialog();
@@ -766,14 +870,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (webView != null) {
-            webView.loadUrl("about:blank");
-            webView.stopLoading();
-            webView.setWebChromeClient(null);
-            webView.setWebViewClient(null);
-            webView.destroy();
-            webView = null;
-        }
+        destroyCurrentWebView();
         super.onDestroy();
     }
 
