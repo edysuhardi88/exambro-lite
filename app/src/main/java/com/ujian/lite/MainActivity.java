@@ -82,7 +82,6 @@ public class MainActivity extends Activity {
 
     private boolean isInExamMode = false;
     private boolean lockTaskStarted = false;
-    private boolean isLoadStalled = false;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable loadTimeoutRunnable;
@@ -419,7 +418,8 @@ public class MainActivity extends Activity {
         tvHeaderTitle = new TextView(this);
         tvHeaderTitle.setText("Exambro Lite • Mode Ujian");
         tvHeaderTitle.setTextColor(Color.parseColor("#E2E8F0"));
-        tvHeaderTitle.setTextSize(13);
+        tvHeaderTitle.setTextSize(12);
+        tvHeaderTitle.setSingleLine(true);
         topBar.addView(tvHeaderTitle, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -436,28 +436,35 @@ public class MainActivity extends Activity {
         btnReload.setMinHeight(0);
         btnReload.setMinimumHeight(0);
         btnReload.setOnClickListener(new View.OnClickListener() {
-             @Override
-             public void onClick(View v) {
-                 if (!lastLoadedExamUrl.isEmpty()) {
-                     if (tvWebErrorBanner != null) {
-                         tvWebErrorBanner.setVisibility(View.GONE);
-                     }
-                     isLoadStalled = false;
-                     String reloadUrl = appendQueryParam(
-                             lastLoadedExamUrl, "_r", String.valueOf(System.currentTimeMillis()));
-                     if (webView != null) {
-                         webView.stopLoading();
-                         webView.onResume();
-                         webView.resumeTimers();
-                         startLoadWatchdog();
-                         webView.loadUrl(reloadUrl);
-                     } else {
-                         createAndLoadFreshWebView(reloadUrl);
-                     }
-                     Toast.makeText(MainActivity.this, "Memuat ulang halaman ujian...", Toast.LENGTH_SHORT).show();
-                 }
-             }
-         });
+            @Override
+            public void onClick(View v) {
+                if (!lastLoadedExamUrl.isEmpty()) {
+                    if (tvWebErrorBanner != null) {
+                        tvWebErrorBanner.setVisibility(View.GONE);
+                    }
+                    // Lepas kunci layar sementara agar WebView merender ulang persis seperti percobaan pertama
+                    if (lockTaskStarted) {
+                        lockTaskStarted = false;
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                                stopLockTask();
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    destroyCurrentWebView();
+                    webViewContainer.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isInExamMode) {
+                                createAndLoadFreshWebView(lastLoadedExamUrl);
+                            }
+                        }
+                    }, 150);
+                    Toast.makeText(MainActivity.this, "Memuat ulang halaman ujian...", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
         LinearLayout.LayoutParams reloadParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         reloadParams.rightMargin = dp(8);
@@ -530,17 +537,15 @@ public class MainActivity extends Activity {
 
     private void startLoadWatchdog() {
         cancelLoadWatchdog();
-        isLoadStalled = false;
         loadTimeoutRunnable = new Runnable() {
             @Override
             public void run() {
                 if (isInExamMode && progressBar != null && progressBar.getVisibility() == View.VISIBLE) {
-                    isLoadStalled = true;
-                    showWebBanner("Pemuatan tertahan lebih dari 25 detik. Tekan Muat Ulang sekali lagi untuk menyegarkan peramban.");
+                    showWebBanner("Pemuatan tertahan lebih dari 20 detik (" + tvHeaderTitle.getText() + "). Periksa koneksi internet lalu tekan Muat Ulang.");
                 }
             }
         };
-        mainHandler.postDelayed(loadTimeoutRunnable, 25000);
+        mainHandler.postDelayed(loadTimeoutRunnable, 20000);
     }
 
     private void cancelLoadWatchdog() {
@@ -598,11 +603,10 @@ public class MainActivity extends Activity {
                         progressBar.setVisibility(View.VISIBLE);
                         progressBar.setProgress(newProgress);
                         if (tvHeaderTitle != null) {
-                            tvHeaderTitle.setText("Exambro Lite • Memuat " + newProgress + "%...");
+                            tvHeaderTitle.setText("Memuat " + newProgress + "%...");
                         }
                     } else {
                         progressBar.setVisibility(View.GONE);
-                        isLoadStalled = false;
                         cancelLoadWatchdog();
                         if (tvHeaderTitle != null) {
                             tvHeaderTitle.setText("Exambro Lite • Mode Ujian");
@@ -627,6 +631,20 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onLoadResource(WebView view, String url) {
+                super.onLoadResource(view, url);
+                if (progressBar != null && progressBar.getVisibility() == View.VISIBLE && tvHeaderTitle != null && url != null) {
+                    try {
+                        String host = Uri.parse(url).getHost();
+                        if (host != null && !host.isEmpty()) {
+                            tvHeaderTitle.setText("Memuat " + progressBar.getProgress() + "% (" + host + ")");
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+
+            @Override
             public void onPageCommitVisible(WebView view, String url) {
                 super.onPageCommitVisible(view, url);
                 injectAutoFillToken(view);
@@ -636,7 +654,6 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                isLoadStalled = false;
                 cancelLoadWatchdog();
                 if (progressBar != null) {
                     progressBar.setVisibility(View.GONE);
@@ -656,7 +673,6 @@ public class MainActivity extends Activity {
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 super.onReceivedError(view, request, error);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && request.isForMainFrame()) {
-                    isLoadStalled = true;
                     cancelLoadWatchdog();
                     if (progressBar != null) {
                         progressBar.setVisibility(View.GONE);
@@ -669,7 +685,6 @@ public class MainActivity extends Activity {
             public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
                 super.onReceivedHttpError(view, request, errorResponse);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && request.isForMainFrame()) {
-                    isLoadStalled = true;
                     cancelLoadWatchdog();
                     showWebBanner("Server CBT merespons HTTP " + errorResponse.getStatusCode());
                 }
@@ -678,7 +693,6 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 handler.cancel();
-                isLoadStalled = true;
                 cancelLoadWatchdog();
                 showWebBanner("Koneksi aman SSL gagal diverifikasi. Periksa tanggal & jam di HP.");
             }
@@ -690,8 +704,7 @@ public class MainActivity extends Activity {
                         @Override
                         public void run() {
                             if (isInExamMode) {
-                                createAndLoadFreshWebView(appendQueryParam(
-                                        lastLoadedExamUrl, "_r", String.valueOf(System.currentTimeMillis())));
+                                createAndLoadFreshWebView(lastLoadedExamUrl);
                             }
                         }
                     });
@@ -898,7 +911,6 @@ public class MainActivity extends Activity {
         enteredToken = input;
         isInExamMode = true;
         lockTaskStarted = false;
-        isLoadStalled = false;
 
         hideSoftKeyboard();
 
