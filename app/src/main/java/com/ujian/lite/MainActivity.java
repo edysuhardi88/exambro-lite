@@ -1090,42 +1090,76 @@ public class MainActivity extends Activity {
                 "      }" +
                 "    }" +
                 "  }" +
+                "  function openCustomSelect(targetSel){" +
+                "    if(!targetSel || targetSel.disabled || targetSel.options.length <= 1) return;" +
+                "    targetSel.blur();" +
+                "    var oldModal = document.getElementById('exambro-select-modal');" +
+                "    if(oldModal) oldModal.remove();" +
+                "    var overlay = document.createElement('div');" +
+                "    overlay.id = 'exambro-select-modal';" +
+                "    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;';" +
+                "    var box = document.createElement('div');" +
+                "    box.style.cssText = 'background:#fff;width:100%;max-width:380px;max-height:75vh;overflow-y:auto;border-radius:16px;padding:12px;box-shadow:0 12px 32px rgba(0,0,0,0.2);';" +
+                "    for(var j = 0; j < targetSel.options.length; j++){" +
+                "      (function(opt){" +
+                "        var item = document.createElement('button');" +
+                "        item.type = 'button';" +
+                "        item.textContent = opt.text;" +
+                "        var active = (opt.value === targetSel.value);" +
+                "        item.style.cssText = 'display:block;width:100%;text-align:left;padding:12px 14px;margin:4px 0;border-radius:10px;border:1px solid ' + (active ? '#2563eb' : '#e2e8f0') + ';background:' + (active ? '#eff6ff' : '#fff') + ';color:#0f172a;font-size:14px;font-weight:' + (active ? '700' : '500') + ';';" +
+                "        item.onclick = function(){" +
+                "          targetSel.value = opt.value;" +
+                "          targetSel.dispatchEvent(new Event('change', { bubbles: true }));" +
+                "          overlay.remove();" +
+                "        };" +
+                "        box.appendChild(item);" +
+                "      })(targetSel.options[j]);" +
+                "    }" +
+                "    overlay.onclick = function(ev){ if(ev.target === overlay) overlay.remove(); };" +
+                "    overlay.appendChild(box);" +
+                "    document.body.appendChild(overlay);" +
+                "  }" +
                 "  function enableTouchSelectFallback(){" +
                 "    var selects = document.querySelectorAll('select');" +
                 "    for(var i = 0; i < selects.length; i++){" +
-                "      var sel = selects[i];" +
-                "      if(sel.dataset.exambroSelectBound) continue;" +
-                "      sel.dataset.exambroSelectBound = '1';" +
-                "      sel.addEventListener('click', function(e){" +
-                "        var targetSel = this;" +
-                "        if(targetSel.options.length <= 1) return;" +
-                "        e.preventDefault();" +
-                "        var oldModal = document.getElementById('exambro-select-modal');" +
-                "        if(oldModal) oldModal.remove();" +
-                "        var overlay = document.createElement('div');" +
-                "        overlay.id = 'exambro-select-modal';" +
-                "        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;';" +
-                "        var box = document.createElement('div');" +
-                "        box.style.cssText = 'background:#fff;width:100%;max-width:380px;max-height:75vh;overflow-y:auto;border-radius:16px;padding:12px;box-shadow:0 12px 32px rgba(0,0,0,0.2);';" +
-                "        for(var j = 0; j < targetSel.options.length; j++){" +
-                "          (function(opt){" +
-                "            var item = document.createElement('button');" +
-                "            item.type = 'button';" +
-                "            item.textContent = opt.text;" +
-                "            var active = (opt.value === targetSel.value);" +
-                "            item.style.cssText = 'display:block;width:100%;text-align:left;padding:12px 14px;margin:4px 0;border-radius:10px;border:1px solid ' + (active ? '#2563eb' : '#e2e8f0') + ';background:' + (active ? '#eff6ff' : '#fff') + ';color:#0f172a;font-size:14px;font-weight:' + (active ? '700' : '500') + ';';" +
-                "            item.onclick = function(){" +
-                "              targetSel.value = opt.value;" +
-                "              targetSel.dispatchEvent(new Event('change', { bubbles: true }));" +
-                "              overlay.remove();" +
-                "            };" +
-                "            box.appendChild(item);" +
-                "          })(targetSel.options[j]);" +
-                "        }" +
-                "        overlay.onclick = function(ev){ if(ev.target === overlay) overlay.remove(); };" +
-                "        overlay.appendChild(box);" +
-                "        document.body.appendChild(overlay);" +
-                "      });" +
+                "      (function(sel){" +
+                "        if(sel.dataset.exambroSelectBound) return;" +
+                "        sel.dataset.exambroSelectBound = '1';" +
+                "        var startX = 0, startY = 0, moved = false, lastOpen = 0;" +
+                "        sel.addEventListener('touchstart', function(e){" +
+                "          if(e.touches && e.touches[0]){" +
+                "            startX = e.touches[0].clientX;" +
+                "            startY = e.touches[0].clientY;" +
+                "          }" +
+                "          moved = false;" +
+                "        }, { passive: true });" +
+                "        sel.addEventListener('touchmove', function(e){" +
+                "          if(e.touches && e.touches[0]){" +
+                "            if(Math.abs(e.touches[0].clientX - startX) > 10 || Math.abs(e.touches[0].clientY - startY) > 10){" +
+                "              moved = true;" +
+                "            }" +
+                "          }" +
+                "        }, { passive: true });" +
+                "        sel.addEventListener('touchend', function(e){" +
+                "          if(moved) return;" +
+                "          e.preventDefault();" +
+                "          e.stopPropagation();" +
+                "          lastOpen = Date.now();" +
+                "          openCustomSelect(sel);" +
+                "        });" +
+                "        sel.addEventListener('mousedown', function(e){" +
+                "          e.preventDefault();" +
+                "          e.stopPropagation();" +
+                "        });" +
+                "        sel.addEventListener('click', function(e){" +
+                "          e.preventDefault();" +
+                "          e.stopPropagation();" +
+                "          if(Date.now() - lastOpen > 400){" +
+                "            lastOpen = Date.now();" +
+                "            openCustomSelect(sel);" +
+                "          }" +
+                "        });" +
+                "      })(selects[i]);" +
                 "    }" +
                 "  }" +
                 "  fillTokenClean();" +
@@ -1145,7 +1179,7 @@ public class MainActivity extends Activity {
             view.loadUrl("javascript:" + js);
         }
     }
-
+    
     private int dp(int value) {
         return (int) TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP,
